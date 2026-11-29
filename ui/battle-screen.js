@@ -1,6 +1,6 @@
 ﻿import {comboAvailable,partialCalculation,battlePrecisionReasons} from './effect-support.js';
-import {nativeFont} from './native-font.js';
-import {prepareNativeText} from './native-text.js';
+import {battleFont} from './native-font.js';
+import {prepareBattleText} from './native-text.js';
 import {readBattleKeys,defaultBattleKeys,battleKeyAction,editableKeyTarget} from './keyboard.js';
 import {createSessionId} from './src/shared/browser/session-id.js';
 import {battleAspects,battleViewportWidth,phoneCanvasSize,phoneHudInsets,phoneHudPoint,battleCameraView,battlePlaybackRate,battleFpsLimits,battlePresentationClock,accumulateBattleTicks} from './battle-view.js';
@@ -33,7 +33,8 @@ export function battleScreenConfiguration(database,snapshot){
  return {config:{worker_level:facility('worker'),wallet_level:facility('wallet'),attack_level:facility('cannonAttack'),charge_level:facility('cannonCharge'),chapter:['EOC','EOCZ'].includes(map.series)?map.number:3,income_treasure:treasure(3),wallet_treasure:treasure(4),charge_treasure:treasure(1),speed_treasure:treasure(17),income_combo:combo(8),wallet_combo:combo(9),charge_combo:combo(7),charge_start_combo:combo(3),items:mask|1,speed,fixed_money:rule?fixed*100:-1,costs:deployment.slots.map(v=>v.cost),present:formation.slots.map(v=>Number(!!v)),blocked:deployment.slots.map(v=>v.reasons)},itemsOn:mask,speedMode:mask&1?speed-1:0,worker:items.rich||rule?7:Math.min(7,combo(4)),money:rule?fixed*100:combo(5)*100};
 }
 export async function prepareBattleScreen(database,snapshot,assets,signal,report,enemies,{phone=false,onFailure}={}){
- const [atlas,options,textDiagnostics]=await Promise.all([readBattleJson('/images/native-battle/manifest.json',{signal}),readBattleJson('/api/battle-options',{signal}),prepareNativeText()]);
+ const textPreparation=prepareBattleText();
+ const [atlas,options]=await Promise.all([readBattleJson('/images/native-battle/manifest.json',{signal}),readBattleJson('/api/battle-options',{signal})]);
  let presentationDifferences=[];
  if(atlas.buildId!==snapshot.buildId||atlas.version!==snapshot.version){
   const sources=Object.values(atlas.atlases).flatMap(value=>Object.entries(value.sources)),paths=[...new Set([...sources.map(([path])=>path),atlas.soundSource.path])];
@@ -65,6 +66,8 @@ export async function prepareBattleScreen(database,snapshot,assets,signal,report
  // 後の曲の取得は開始を待たせない。将来の切替入口は読込完了を確認する。
  const optionalAudio=tracks=>Promise.all(tracks.map(async track=>{try{await loadAudio(track);}catch(error){if(error.name!=='AbortError')audioErrors.set(track.id,error.message);}}));
  if(!phone)void optionalAudio(tracks.slice(1));
+ const textDiagnostics=await textPreparation;
+ signal.throwIfAborted();
  return {phone,database,enemies,statusImages,atlas,options,forms,info,images,sceneImages:assets.images,audioUrls,audioErrors,presentationDifferences,textDiagnostics,
   preloadMusic:ids=>optionalAudio([...new Set([...tracks.map(track=>track.id),...ids])].filter(id=>id>=0).map(id=>({id}))),
   mediaVersion,report,onFailure,dispose:()=>{signal.removeEventListener('abort',dispose);dispose();},...values};
@@ -323,7 +326,7 @@ export async function startBattleScreen(root,canvas,scene,snapshot,resources,onR
   for(const [cut,x,y,w,h] of view.item_icons)if(w)sprite('mapicon',cut,x-rightInset,y-slide,w,h);
   const [warning,warningX,warningY]=runtime.hud.warning;
   if(warning){
-   context.font=nativeFont(30);context.textAlign='center';context.textBaseline='top';context.fillStyle='#000';
+   context.font=battleFont(30);context.textAlign='center';context.textBaseline='top';context.fillStyle='#000';
    const text=resources.atlas.deploymentWarnings[warning-1];
    for(let y=-2;y<=2;++y)for(let x=-2;x<=2;++x)context.fillText(text,warningX+x,warningY+y);
    context.fillStyle='#ff0';context.fillText(text,warningX,warningY);context.textBaseline='alphabetic';
@@ -331,7 +334,7 @@ export async function startBattleScreen(root,canvas,scene,snapshot,resources,onR
   if(view.description_box[2]){
    context.save();context.translate(-rightInset,0);
    context.fillStyle='rgba(255,255,255,'+(216/255)+')';context.fillRect(...view.description_box);context.beginPath();const points=view.description_arrow;context.moveTo(points[0],points[1]);context.lineTo(points[2],points[3]);context.lineTo(points[4],points[5]);context.closePath();context.fill();
-   const item=resources.atlas.items[state.description_item],lines=state.description_item===0&&resources.config.speed===2?resources.atlas.normalSpeedLines:[item.name,...item.lines];context.font=nativeFont(30);context.textAlign='center';context.textBaseline='top';
+   const item=resources.atlas.items[state.description_item],lines=state.description_item===0&&resources.config.speed===2?resources.atlas.normalSpeedLines:[item.name,...item.lines];context.font=battleFont(30);context.textAlign='center';context.textBaseline='top';
    for(let i=0;i<lines.length;++i){context.fillStyle=i===0&&state.description_item===0&&resources.config.speed===3?'#f0f':'#000';context.fillText(lines[i],screenWidth-363,145+i*36,690);}context.textBaseline='alphabetic';
    context.restore();
   }
@@ -345,8 +348,8 @@ export async function startBattleScreen(root,canvas,scene,snapshot,resources,onR
   }
   if(intro?.combo&&intro.layout.age>=6&&!skipCombos){
    const {layout,combo}=intro;context.textAlign='center';context.textBaseline='top';
-   context.fillStyle='#fff';context.font=nativeFont(40);context.fillText(combo.name,layout.text_x,layout.text_y[0]);
-   context.fillStyle=layout.blink<2?'#ff0':'#f0f';context.font=nativeFont(26);context.fillText(combo.effect,layout.text_x,layout.text_y[1]);
+   context.fillStyle='#fff';context.font=battleFont(40);context.fillText(combo.name,layout.text_x,layout.text_y[0]);
+   context.fillStyle=layout.blink<2?'#ff0':'#f0f';context.font=battleFont(26);context.fillText(combo.effect,layout.text_x,layout.text_y[1]);
    if(combo.group!==-1){context.fillStyle='#fff';context.fillText(combo.groupName,layout.text_x,layout.text_y[2]);}context.textBaseline='alphabetic';
    sprite('img004_ja',8,...layout.skip);
   }
@@ -357,7 +360,7 @@ export async function startBattleScreen(root,canvas,scene,snapshot,resources,onR
   if(view.info_box[2]){
    nineSlice('img002_ja',48,49,...view.info_box);
    if(state.info_mode||state.hold_frames>=16){
-    const slot=state.info_mode?state.info_slot:state.holding,form=resources.forms[slot];context.fillStyle='#fff';context.textAlign='center';context.textBaseline='top';context.font=nativeFont(30);context.fillText(form?.name||'',screenWidth/2,106,920);
+    const slot=state.info_mode?state.info_slot:state.holding,form=resources.forms[slot];context.fillStyle='#fff';context.textAlign='center';context.textBaseline='top';context.font=battleFont(30);context.fillText(form?.name||'',screenWidth/2,106,920);
     context.textBaseline='alphabetic';
     drawBattleInfo(context,resources,snapshot.formation.slots[slot],slot,screenWidth/2,sprite,tinted);
    }

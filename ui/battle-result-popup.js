@@ -1,5 +1,4 @@
-﻿import {nativeFont} from './native-font.js';
-import {createNotificationTextRasterizer} from './native-text.js';
+﻿import {createNotificationTextRasterizer} from './native-text.js';
 import {readBattleJson} from './battle-support.js';
 
 // 005e53dcの原本文面を、00884eccと同じ文字runへ分ける。HTMLとして実行しない。
@@ -48,7 +47,6 @@ export function createResultPopup(reportError,{pixel8TextPreview=false,loadLayou
     if(w&&h)context.drawImage(image,sx,sy,Math.max(1,sw),Math.max(1,sh),x,y,w,h);
    }
    if(popup.phase===1||popup.phase===2){
-    context.font=nativeFont(30);context.textBaseline='top';
     for(let index=0;index<entry.rows.length;++index){
      const scale=layout.textScale[index],textures=entry.textures[popup.flash%4<2?0:1][index];let offset=0;
      for(const texture of textures){context.drawImage(texture.canvas,Math.trunc(layout.textX[index]+offset*scale),layout.textY+index*36-Math.trunc(texture.h/2),Math.trunc(texture.w*scale),texture.h);offset+=texture.w;}
