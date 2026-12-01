@@ -45,8 +45,8 @@ export function drawBattleInfo(context,resources,member,slot,center,sprite,tinte
   if(color===255)sprite('img015',cut,x+center,y);
   else{const atlas=resources.atlas.atlases.img015,rect=atlas.rects[cut];context.drawImage(tinted(resources.images.get(atlas.image),rect,[color,color,color],'info-'+cut+'-'+color),x+center,y);}
  }
- const ids=member?.form>=2?member.orbs.filter(id=>id!=null):[];
- for(let i=0;i<ids.length;++i){const orb=info.orbs.get(ids[i]);if(!orb)throw Error('本能玉の表示定義がありません：'+ids[i]);const [x,y]=layout.orbs[i],attribute=orb.attribute??12,scale=Math.fround(.5764706134796143);
+ const orbs=member?.form>=2?member.orbs.flatMap(id=>info.orbs.has(id)?[info.orbs.get(id)]:[]):[];
+ for(const [i,orb] of orbs.entries()){const [x,y]=layout.orbs[i],attribute=orb.attribute??12,scale=Math.fround(.5764706134796143);
   for(const [stem,cut,tint,alpha]of [['equipment_attribute',attribute,null,255],['equipment_effect',orb.content,null,255],['equipment_shadow',orb.content,info.manifest.orbColors[attribute],75],['equipment_grade',orb.gradeID,null,255]]){
    const rect=info.manifest.atlases[stem].rects[cut];if(!rect)throw Error('本能玉の画像部品がありません：'+stem+' '+cut);const image=info.images.get(stem),width=rect[2]*scale,height=rect[3]*scale;
    context.save();context.globalAlpha=alpha/255;if(tint)context.drawImage(tinted(image,rect,tint,'info-orb-'+attribute+'-'+cut),x+center+23-width/2,y+23-height/2,width,height);else context.drawImage(image,...rect,x+center+23-width/2,y+23-height/2,width,height);context.restore();

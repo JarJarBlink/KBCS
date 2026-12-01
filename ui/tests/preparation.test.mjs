@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {createAudioPreview} from '../src/shared/browser/audio-preview.js';
 import {readSortiePreferences,toggleSortieItem,sortieEnemyLinksHtml,sortieItemsHtml} from '../sortie-view.js';
 import {readFileSync} from 'node:fs';
+import {selectBattleArtwork} from '../battle-support.js';
 import {battleViewportWidth,phoneCanvasSize,phoneHudPoint,battlePlaybackRate} from '../battle-view.js';
 
 const local={getItem:()=>JSON.stringify({formation:7,items:{speedup:true},speed:3})},session={getItem:()=>JSON.stringify({formation:1,speed:2})};
@@ -12,6 +13,20 @@ assert.equal(readSortiePreferences(local,session).formation,7);assert.equal(read
 assert.equal(readSortiePreferences({getItem(){throw Error('blocked');}},session).formation,1);
 const items={};let speed=2;speed=toggleSortieItem(items,speed,'speedup');assert.equal(speed,2);assert.equal(items.speedup,true);speed=toggleSortieItem(items,speed,'speedup');assert.equal(speed,3);speed=toggleSortieItem(items,speed,'speedup');assert.equal(items.speedup,false);
 const manifest=JSON.parse(readFileSync(new URL('../images/native-battle/manifest.json',import.meta.url),'utf8').replace(/^\uFEFF/,''));
+const originalHashes={[manifest.soundSource.path]:manifest.soundSource.sha256};
+for(const atlas of Object.values(manifest.atlases))for(const [path,source] of Object.entries(atlas.sources))originalHashes[path]=source.sha256;
+assert.deepEqual(selectBattleArtwork(manifest,originalHashes).differences,[]);
+const currentHashes={...originalHashes};
+const updatedAtlases=['img100_ja','img015','img031_ja'];
+for(const name of updatedAtlases)Object.assign(currentHashes,manifest.atlases[name].compatibleSources);
+const currentArtwork=selectBattleArtwork(manifest,currentHashes);
+assert.equal(currentArtwork.soundMatches,true);
+assert.deepEqual(currentArtwork.differences,[]);
+for(const name of updatedAtlases)assert.equal(currentArtwork.atlas.atlases[name].url,'/api/asset/'+manifest.atlases[name].image);
+delete currentHashes['ImageData/img015.imgcut'];
+const fallback=selectBattleArtwork(manifest,currentHashes);
+assert.equal(fallback.atlas.atlases.img015.url,manifest.atlases.img015.url);
+assert.ok(fallback.differences.some(({path,missing})=>path==='ImageData/img015.imgcut'&&missing));
 for(const [on,speed,cut] of [[false,2,6],[true,2,0],[true,3,16]]){
  const rect=manifest.atlases.mapicon.rects[cut],markup=sortieItemsHtml(manifest,{speedup:on},speed).split('</button>')[0];
  const size=cut===16?41:36;

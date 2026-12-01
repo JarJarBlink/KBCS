@@ -7,6 +7,27 @@ export async function readBattleJson(path,options){
   const response=await fetch(path,options),value=await response.json();
   if(!response.ok)throw Error(value.error||'読み込みに失敗しました');return value;
 }
+
+export function selectBattleArtwork(manifest,hashes){
+  const differences=[];
+  const atlases=Object.fromEntries(Object.entries(manifest.atlases).map(([name,atlas])=>{
+    const sources=Object.entries(atlas.sources);
+    if(sources.every(([path,source])=>hashes[path]===source.sha256))return [name,atlas];
+    if(atlas.compatibleSources&&sources.every(([path])=>hashes[path]&&hashes[path]===atlas.compatibleSources[path])){
+      return [name,{...atlas,url:'/api/asset/'+atlas.image}];
+    }
+    for(const [path,source] of sources)if(hashes[path]!==source.sha256)differences.push({path,missing:hashes[path]==null});
+    return [name,atlas];
+  }));
+  return {atlas:{...manifest,atlases},differences,soundMatches:hashes[manifest.soundSource.path]===manifest.soundSource.sha256};
+}
+
+export async function loadBattleArtwork(){
+  const manifest=await readBattleJson('/images/native-battle/manifest.json');
+  const paths=[...new Set([...Object.values(manifest.atlases).flatMap(atlas=>Object.keys(atlas.sources)),manifest.soundSource.path])];
+  const hashes=await readBattleJson('/api/asset-hashes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(paths)});
+  return selectBattleArtwork(manifest,hashes);
+}
 export function battleFormation(database,document){
   const known=new Map(database.units.map(unit=>[unit.id,unit]));
   return {...structuredClone(document),gameVersion:database.gameVersion,slots:document.slots.map(member=>{

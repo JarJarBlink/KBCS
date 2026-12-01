@@ -32,23 +32,18 @@ export function battleScreenConfiguration(database,snapshot){
  const speed=mask&1&&snapshot.speed===3?3:2;
  return {config:{worker_level:facility('worker'),wallet_level:facility('wallet'),attack_level:facility('cannonAttack'),charge_level:facility('cannonCharge'),chapter:['EOC','EOCZ'].includes(map.series)?map.number:3,income_treasure:treasure(3),wallet_treasure:treasure(4),charge_treasure:treasure(1),speed_treasure:treasure(17),income_combo:combo(8),wallet_combo:combo(9),charge_combo:combo(7),charge_start_combo:combo(3),items:mask|1,speed,fixed_money:rule?fixed*100:-1,costs:deployment.slots.map(v=>v.cost),present:formation.slots.map(v=>Number(!!v)),blocked:deployment.slots.map(v=>v.reasons)},itemsOn:mask,speedMode:mask&1?speed-1:0,worker:items.rich||rule?7:Math.min(7,combo(4)),money:rule?fixed*100:combo(5)*100};
 }
-export async function prepareBattleScreen(database,snapshot,assets,signal,report,enemies,{phone=false,onFailure}={}){
+export async function prepareBattleScreen(database,snapshot,assets,signal,report,enemies,battleArtwork,{phone=false,onFailure}={}){
  const textPreparation=prepareBattleText();
- const [atlas,options]=await Promise.all([readBattleJson('/images/native-battle/manifest.json',{signal}),readBattleJson('/api/battle-options',{signal})]);
- let presentationDifferences=[];
- if(atlas.buildId!==snapshot.buildId||atlas.version!==snapshot.version){
-  const sources=Object.values(atlas.atlases).flatMap(value=>Object.entries(value.sources)),paths=[...new Set([...sources.map(([path])=>path),atlas.soundSource.path])];
-  const hashes=await readBattleJson('/api/asset-hashes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(paths),signal});
-  if(hashes[atlas.soundSource.path]!==atlas.soundSource.sha256)throw Error('戦闘音声の設定とDBの原本が異なります');
-  presentationDifferences=[...new Map(sources)].flatMap(([path,source])=>hashes[path]===source.sha256?[]:[{path,missing:hashes[path]==null}]);
- }
+ const {atlas,differences:presentationDifferences,soundMatches}=battleArtwork;
+ if(!soundMatches&&(atlas.buildId!==snapshot.buildId||atlas.version!==snapshot.version))throw Error('戦闘音声の設定とDBの原本が異なります');
+ const options=await readBattleJson('/api/battle-options',{signal});
  const forms=snapshot.formation.slots.map(member=>member&&database.units.find(v=>v.id===member.unitId)?.forms.find(v=>v.index===member.form));
  const atlasUrls=new Map(Object.values(atlas.atlases).map(v=>[v.image,v.url]));
  const mediaVersion=phone?'?'+new URLSearchParams({build:snapshot.buildId}):'';
  const paths=[...new Set([...Object.values(atlas.atlases).map(v=>v.image),...forms.filter(Boolean).map(v=>v.icon)])];
  let count=0;
  const images=new Map();
- for(const path of paths){signal.throwIfAborted();const url=atlasUrls.get(path);const image=(url?null:assets.images.get(path))||new Image();if(!image.src)image.src=url||'/api/asset/'+path+mediaVersion;try{await image.decode();}catch{throw Error('戦闘UI画像を読み込めません：'+path);}signal.throwIfAborted();images.set(path,image);report('戦闘UI',++count,paths.length);}
+ for(const path of paths){signal.throwIfAborted();const url=atlasUrls.get(path);const image=(url?null:assets.images.get(path))||new Image();if(!image.src)image.src=(url||'/api/asset/'+path)+(url?.startsWith('/images/')?'':mediaVersion);try{await image.decode();}catch{throw Error('戦闘UI画像を読み込めません：'+path);}signal.throwIfAborted();images.set(path,image);report('戦闘UI',++count,paths.length);}
  const values=battleScreenConfiguration(database,snapshot);
  const info=await prepareBattleInfo(database,snapshot,signal);
  // 一覧の状態アイコンも幕が開く前にデコードする。
@@ -229,11 +224,17 @@ export async function startBattleScreen(root,canvas,scene,snapshot,resources,onR
   // 0tickキーの後に届いた同一Fの古い描画応答で、押下状態を巻き戻さない。
   if(sentKeys===keySerial||next.state.ui_frame>state.ui_frame||next.state.frame>state.frame){state=next.state;view=next.layout;}runtime=next.runtime;
   if(runtime.precision?.status==='partial'&&precisionWarning.hidden){
-   const heading=document.createElement('p'),list=document.createElement('ul');heading.textContent=partialCalculation;
-   for(const reason of battlePrecisionReasons(runtime.precision.issues,{dataVersion:snapshot.version,calculationVersion:catalog.version,rules:snapshot.map.rules,combos:resources.database.combos})){
-    const item=document.createElement('li');item.textContent=reason;list.append(item);
+   const issues=runtime.precision.issues,details={dataVersion:snapshot.version,calculationVersion:catalog.version,rules:snapshot.map.rules,combos:resources.database.combos};
+   for(const reason of battlePrecisionReasons(issues.filter(issue=>issue.domain==='ruleset'),details)){
+    const version=document.createElement('p');version.textContent=reason;precisionWarning.append(version);
    }
-   precisionWarning.append(heading,list);precisionWarning.hidden=false;
+   const effects=battlePrecisionReasons(issues.filter(issue=>issue.domain!=='ruleset'),details);
+   if(effects.length){
+    const heading=document.createElement('p'),list=document.createElement('ul');heading.textContent=partialCalculation;
+    for(const reason of effects){const item=document.createElement('li');item.textContent=reason;list.append(item);}
+    precisionWarning.append(heading,list);
+   }
+   precisionWarning.hidden=false;
   }
   persistOptions();
   results.update(runtime,screenWidth,resources.atlas);

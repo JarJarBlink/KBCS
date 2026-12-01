@@ -1055,9 +1055,8 @@ impl Service {
             let hashes = paths
                 .into_iter()
                 .map(|path| {
-                    let hash: String = statement
-                        .query_row([&path], |row| row.get(0))
-                        .with_context(|| format!("原本照合の索引がありません: {path}"))?;
+                    let mut rows = statement.query([&path])?;
+                    let hash: Option<String> = rows.next()?.map(|row| row.get(0)).transpose()?;
                     Ok((path, hash))
                 })
                 .collect::<Result<BTreeMap<_, _>>>()?;

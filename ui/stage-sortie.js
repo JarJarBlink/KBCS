@@ -10,7 +10,7 @@ import {createFormationView,fitFormationName} from './formation-view.js';
 import {createFormationReorder} from './formation-reorder.js';
 import {readSortiePreferences,sortieItemsHtml,toggleSortieItem,sortieLaunchHtml,sortieFixedMoney,sortieEnemyLinksHtml} from './sortie-view.js';
 import {formationDisplayName} from './formation-model.js';
-import {readBattleJson,battleFormation,castleHealth,prepareBattleAssets,effectiveStageLimit,stageDeployment} from './battle-support.js';
+import {readBattleJson,loadBattleArtwork,battleFormation,castleHealth,prepareBattleAssets,effectiveStageLimit,stageDeployment} from './battle-support.js';
 import {enterPhoneFullscreen,phoneConnection} from './phone-connection.js';
 import {loadStageSearchIndex} from './search-index.js';
 import {sendPhoneControl,startPhoneBattle} from './phone-battle.js';
@@ -177,7 +177,7 @@ async function depart(assigned){
     const scene=await loadStageScene(snapshot.stage,{frame:0,showEnemy:true,showPlayer:true,showEffects:true},active.signal);
     if(scene.missing?.length)throw Error('ステージ素材が未収録です：'+scene.missing.join(', '));
     loadedAssets=phone?{images:new Map()}:await prepareBattleAssets(snapshot.stage,snapshot.formation,scene,report,active.signal);
-    const screen=await prepareBattleScreen(units,snapshot,loadedAssets,active.signal,report,enemies,{phone,onFailure:phone?phoneFailure:undefined});active.signal.throwIfAborted();
+    const screen=await prepareBattleScreen(units,snapshot,loadedAssets,active.signal,report,enemies,battleArtwork,{phone,onFailure:phone?phoneFailure:undefined});active.signal.throwIfAborted();
     prepared=snapshot;
     battle=await startBattleScreen(node('initial'),node('canvas'),scene,snapshot,screen,returnToPreparation,recording,active.signal,phone||largeStart.checked);active.signal.throwIfAborted();status('');
   }catch(error){
@@ -230,14 +230,14 @@ node('formation-preview').addEventListener('click',event=>{
  else if(target.dataset.slot!=null){formationSelected=Number(target.dataset.slot);drawFormation();}
 });
 node('formation-preview').addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){const button=event.target.closest('[role=button]');if(button){event.preventDefault();button.dispatchEvent(new MouseEvent('click',{bubbles:true}));}}});
-node('items').addEventListener('click',event=>{const button=event.target.closest('[data-item]'),key=button?.dataset.item;if(key){const focused=document.activeElement===button;speed=toggleSortieItem(items,speed,key);node('items').innerHTML=sortieItemsHtml(battleArtwork,items,speed);if(focused)node('items').querySelector('[data-item="'+key+'"]').focus({preventScroll:true});store();}});
+node('items').addEventListener('click',event=>{const button=event.target.closest('[data-item]'),key=button?.dataset.item;if(key){const focused=document.activeElement===button;speed=toggleSortieItem(items,speed,key);node('items').innerHTML=sortieItemsHtml(battleArtwork.atlas,items,speed);if(focused)node('items').querySelector('[data-item="'+key+'"]').focus({preventScroll:true});store();}});
 async function load(){
   try{
     if(!phone&&!recording)recording=createBattleRecording();
     const readMap=key=>readBattleJson('/api/stages?'+new URLSearchParams({map:key}));
     const detailRequest=phone&&route.get('map')?readMap(route.get('map')):null;
     let detail;
-    [database,enemies,units,artwork,battleArtwork,detail]=await Promise.all([(phone?loadStageSearchIndex:loadStageDatabase)(),loadEnemyDatabase(),loadUnitDatabase(),readBattleJson('/images/native-formation/manifest.json'),readBattleJson('/images/native-battle/manifest.json'),detailRequest]);
+    [database,enemies,units,artwork,battleArtwork,detail]=await Promise.all([(phone?loadStageSearchIndex:loadStageDatabase)(),loadEnemyDatabase(),loadUnitDatabase(),readBattleJson('/images/native-formation/manifest.json'),loadBattleArtwork(),detailRequest]);
     if(database.buildId!==units.buildId)throw Error('DBが更新されました。画面を再読み込みしてください');
     const routeResult=resolveStageRoute(database,route);
     detail??=await readMap(routeResult.map.key);
@@ -253,7 +253,7 @@ async function load(){
       canStart:()=>!!(entry&&health&&deployment&&!controller&&!formationSaving),
       onSelect:slot=>{formationSelected=slot;},onDraw:drawFormation,onCommit:saveFormationOrder
     });
-    node('items').innerHTML=sortieItemsHtml(battleArtwork,items,speed);node('launch').innerHTML=sortieLaunchHtml(battleArtwork);
+    node('items').innerHTML=sortieItemsHtml(battleArtwork.atlas,items,speed);node('launch').innerHTML=sortieLaunchHtml(battleArtwork.atlas);
     renderStage();node('status').hidden=true;node('content').hidden=false;
     node('options').inert=false;
     await refreshFormationList(saved.formation);
