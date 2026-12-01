@@ -181,6 +181,7 @@ impl Base {
             .keys()
             .map(|path| path.to_lowercase())
             .collect::<BTreeSet<_>>();
+        let mut retained = Vec::new();
         for (path, info) in self
             .installed
             .files
@@ -202,22 +203,56 @@ impl Base {
                 info.path == *path && paths.insert(path.to_lowercase()),
                 "基準版のパスが不正または重複しています: {path}"
             );
+            retained.push((path, info));
+        }
+        if !retained.is_empty() {
+            let workers = std::thread::available_parallelism()?.get().min(8);
+            let batch = retained.len().div_ceil(workers);
+            std::thread::scope(|scope| -> Result<()> {
+                let jobs = retained
+                    .chunks(batch)
+                    .map(|group| scope.spawn(move || self.stage_retained(pending, group)))
+                    .collect::<Vec<_>>();
+                for job in jobs {
+                    job.join()
+                        .map_err(|_| anyhow::anyhow!("原本の検証処理が中断されました"))??;
+                }
+                Ok(())
+            })?;
+        }
+        files.extend(
+            retained
+                .into_iter()
+                .map(|(path, info)| (path.clone(), info.clone())),
+        );
+        Ok(files)
+    }
+
+    fn stage_retained(&self, pending: &Path, group: &[(&String, &Descriptor)]) -> Result<()> {
+        let mut previous_parent = PathBuf::new();
+        for &(path, info) in group {
             let source = self.directory.join(path);
             ensure!(
                 source.symlink_metadata()?.is_file(),
                 "基準版の原本がありません: {path}"
             );
             let destination = pending.join(path);
-            fs::create_dir_all(destination.parent().context("展開先なし")?)?;
-            fs::copy(source, &destination)?;
+            let parent = destination.parent().context("展開先なし")?;
+            if parent != previous_parent {
+                fs::create_dir_all(parent)?;
+                previous_parent = parent.to_owned();
+            }
+            // 公開原本は読み取り専用の運用。更新・修復はリンク先への上書きを行わない。
+            if fs::hard_link(&source, &destination).is_err() {
+                fs::copy(&source, &destination)?;
+            }
             let (size, sha256) = file_hash(&destination)?;
             ensure!(
                 size == info.size && sha256 == info.sha256,
                 "基準版の原本が破損しています: {path}"
             );
-            files.insert(path.clone(), info.clone());
         }
-        Ok(files)
+        Ok(())
     }
 }
 
