@@ -580,6 +580,7 @@ fn integrated_layout_uses_raw_names_without_git() -> Result<()> {
         repository: releases::DATA_REPOSITORY.into(),
         tag: release.tag_name.clone(),
         archives: Default::default(),
+        delta: None,
     };
     write(
         &integrated,
