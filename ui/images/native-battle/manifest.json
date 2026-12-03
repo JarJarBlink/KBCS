@@ -2163,6 +2163,10 @@
           "size": 210907,
           "sourceKind": "local"
         }
+      },
+      "compatibleSources": {
+        "ImageData/img100_ja.imgcut": "19a1ee0ee0b88ed402a27067263c4067d0f5c927bc3f25c1beb6f1e1a4ec65ec",
+        "Image/img100_ja.png": "11558c9fd67fbed9a614aa3c7421d297d727f3a679af5085fbdfd564e2a2f6c2"
       }
     },
     "img015": {
@@ -4567,6 +4571,10 @@
           "size": 806516,
           "sourceKind": "local"
         }
+      },
+      "compatibleSources": {
+        "ImageData/img015.imgcut": "5b2285a7f8cc2d962dfd654f8a65e3e3e6e04297ceaa6b898e06660b00a02e34",
+        "Image/img015.png": "bf8a5b853abbe1f808bbd23f41f09e399c9d14a746dea1252f4a6023bbd1cd39"
       }
     },
     "img004_ja": {
@@ -6717,6 +6725,10 @@
           "sha256": "5c4395c8b6ff7e76b0b5c8095e15809d82a264241e1a01d968ff07030f3cd999",
           "sourceKind": "local"
         }
+      },
+      "compatibleSources": {
+        "Image/img031_ja.png": "c5b0a5b558c8b1787a80202f1110df25d486fa5c035f826b935af6f813d4bb1d",
+        "ImageData/img031_ja.imgcut": "08b38f45e1492d4550ce19041f92f6f48a6dc140d3a7bdd7a3d84fe3dda0bdcd"
       }
     },
     "img005": {

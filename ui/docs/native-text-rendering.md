@@ -1,6 +1,6 @@
 ﻿# ゲーム画面の文字描画
 
-現在は `native-text.js` の `prepareNativeText()` を戦闘準備とにゃんコンボ図鑑で共用する。 `native-font.js` は旧経路のCSSとCanvas用フォント指定を提供する。初回の準備でRobotoを欧文、Noto Sans CJK JPをひらがなで読み込み、返されたfaceの名前と状態を確認する。フォントの読込に失敗した場合は既存のフォント列で描画を続ける。
+戦闘準備は `native-text.js` の `prepareBattleText()`、にゃんコンボ図鑑は `prepareNativeText()` を使う。戦闘Canvasは `native-font.js` の `battleFont()` でRobotoとNoto Sans CJK JP Boldをウェイト700に揃える。初回はウェイトごとに既定の英字・ひらがなで読み込み、返されたfaceの名前と状態を確認する。日本語の太字を読み込めない場合は既存の書体列にフォールバックする。
 
 戦闘の `kbcs-diagnostics.json` には `textRendering` を含める。 `renderer: browser-legacy` はブラウザでの描画、 `reason: android-reference-pending` は参照画素の検証待ち。各faceの `loaded` / `missing` / `error` / `unavailable` は配布フォントの読込結果。欠落と読込エラーはコンソールにも1回記録する。Edgeで配布フォント2種が取得できる場合と、日本語WOFF2が404の場合を確認した。
 
@@ -9,7 +9,7 @@
 | 対象 | KBCSの経路 |
 | --- | --- |
 | 戦闘の警告、アイテム、長押し名、開始コンボ | `battle-screen.js` のCanvas。警告の縁と長い名前の縮小もCanvas側。 |
-| コンテニュー、敗北ヒントと通知 | `battle-results.js` のCanvas。報酬と通知は `battle-result-popup.js` のrun別CanvasとRust/C++の窓配置を共用。通知は現在、通常ウェイトで計測。 |
+| コンテニュー、敗北ヒントと通知 | `battle-results.js` のCanvas。報酬と通知は `battle-result-popup.js` のrun別CanvasとRust/C++の窓配置を共用。通知の計測と描画は同じウェイト700を使う。 |
 | 編成の枠名、にゃんコンボ図鑑 | `formation-view.js` のSVGと `getComputedTextLength`。 `formation-combos.js` はCanvas計測とSVG描画を併用。 |
 | DB、設定、読上げラベル | 現行のDOM/CSS。アイテム数や価格などのアトラス由来の文字は画像として描く。 |
 
@@ -19,4 +19,4 @@ Pixel 8で通知の30pxテキストを実測した。混在文字の画像はAnd
 
 ## 通知文字の試作
 
-PCの出撃準備URLに `text-preview=pixel8` を付けると、報酬・通知の文字runに `createNotificationTextRasterizer(true)` を使う。30px・ウェイト700、高さ35px、baseline Y=28。幅はCanvasの字送りをfloat32で扱い、1pxを加えて整数化した後に4pxを加える。Androidの `Layout.getDesiredWidth` との字送りの差は残る。文字画像の幅と高さは既存の通知配置へ渡し、点滅色と描画順を保つ。診断JSONの `textRendering.notificationRenderer` は試作時に `pixel8-canvas-preview` を記録する。
+PCの出撃準備URLに `text-preview=pixel8` を付けると、報酬・通知の文字runに `createNotificationTextRasterizer(true)` を使う。30px・ウェイト700は共通。試作時の高さは35px、baseline Y=28。幅はCanvasの字送りをfloat32で扱い、1pxを加えて整数化した後に4pxを加える。Androidの `Layout.getDesiredWidth` との字送りの差は残る。文字画像の幅と高さは既存の通知配置へ渡し、点滅色と描画順を保つ。診断JSONの `textRendering.notificationRenderer` は試作時に `pixel8-canvas-preview` を記録する。

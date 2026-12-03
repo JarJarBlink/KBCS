@@ -2,7 +2,7 @@ use crate::service::{Reply, Service, dispatch};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
-    io::Read,
+    io::{Read, Write},
     net::{Ipv4Addr, TcpListener},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -20,6 +20,7 @@ pub mod battle;
 const DISPLAY: &str = "/pages/phone-display/";
 const COOKIE: &str = "kbcs_phone";
 const MAX_BODY: u64 = 1_000_000;
+const BATTLE_FRAME_MIME: &str = "application/x-kbcs-battle-frame";
 
 #[derive(Default)]
 pub struct Phone {
@@ -350,9 +351,10 @@ fn phone_route(method: &str, path: &str) -> bool {
                     && path.rsplit_once('.').is_some_and(|(_, ext)| {
                         matches!(
                             ext,
-                            "js" | "css" | "png" | "svg" | "woff" | "woff2" | "ttf" | "json"
+                            "js" | "mjs" | "css" | "png" | "svg" | "woff" | "woff2" | "ttf" | "json"
                         )
                     })
+                || path == "/phone-runtime/kbcs_phone.wasm"
         }
         "POST" => matches!(
             path,
@@ -366,6 +368,8 @@ fn phone_route(method: &str, path: &str) -> bool {
                 | "/api/battle-session"
                 | "/api/battle-session/frame"
                 | "/api/battle-session/input"
+                | "/api/phone/sample"
+                | "/api/phone/settle"
                 | "/api/phone/failure"
         ),
         "PUT" => path == "/api/battle-options",
@@ -383,6 +387,8 @@ fn request_header<'a>(request: &'a Request, field: &'static str) -> Option<&'a s
 }
 
 fn respond(request: Request, status: u16, body: Vec<u8>, headers: &[(&str, &str)]) {
+    let frame = headers.contains(&("Content-Type", BATTLE_FRAME_MIME));
+    let body_size = body.len();
     // 長さが確定済みのUSB応答にチャンクの区切りを挟まない。
     let mut response = Response::from_data(body)
         .with_status_code(status)
@@ -396,13 +402,33 @@ fn respond(request: Request, status: u16, body: Vec<u8>, headers: &[(&str, &str)
             response.add_header(header);
         }
     }
-    let _ = request.respond(response);
+    if frame {
+        // ヘッダーと本文をまとめ、adb reverseで短い先頭の書き込みが先行しないようにする。
+        let mut bytes = Vec::with_capacity(body_size + 512);
+        if response
+            .raw_print(
+                &mut bytes,
+                request.http_version().clone(),
+                request.headers(),
+                request.method() == &tiny_http::Method::Head,
+                None,
+            )
+            .is_ok()
+        {
+            let mut writer = request.into_writer();
+            let _ = writer.write_all(&bytes).and_then(|()| writer.flush());
+        }
+    } else {
+        let _ = request.respond(response);
+    }
 }
 
 fn service_reply(request: Request, reply: Reply, cache: bool) {
     let cache = cache && reply.status == 200;
+    let frame = reply.mime == BATTLE_FRAME_MIME;
+    let gzip_started = frame.then(Instant::now);
     // 小さいフレームには圧縮の待ち時間を足さない。大きいフレームはChromeのHTTP展開を使う。
-    let compressed = if reply.mime == "application/x-kbcs-battle-frame"
+    let compressed = if (frame || reply.mime == "application/x-kbcs-battle-setup")
         && reply.bytes.len() > 16 * 1024
         && request_header(&request, "Accept-Encoding").is_some_and(accepts_gzip)
     {
@@ -410,6 +436,8 @@ fn service_reply(request: Request, reply: Reply, cache: bool) {
     } else {
         None
     };
+    let gzip_ms =
+        gzip_started.map(|started| format!("{:.3}", started.elapsed().as_secs_f64() * 1000.));
     let headers = [
         ("Content-Type", reply.mime),
         (
@@ -420,9 +448,16 @@ fn service_reply(request: Request, reply: Reply, cache: bool) {
                 "no-store"
             },
         ),
+        ("X-KBCS-Gzip-Ms", gzip_ms.as_deref().unwrap_or_default()),
         ("Content-Encoding", "gzip"),
     ];
-    let header_count = if compressed.is_some() { 3 } else { 2 };
+    let mut headers = headers;
+    let mut header_count = 2;
+    if frame { header_count += 1; }
+    if compressed.is_some() {
+        headers[header_count] = ("Content-Encoding", "gzip");
+        header_count += 1;
+    }
     respond(
         request,
         reply.status,

@@ -11,6 +11,8 @@ use std::{
     time::Duration,
 };
 
+mod delta;
+
 pub const DATA_REPOSITORY: &str = "sinsuirakv0/KBC-rakv0-assets";
 pub const APP_REPOSITORY: &str = "sinsuirakv0/KBCS";
 
@@ -51,6 +53,8 @@ pub struct Manifest {
     pub repository: String,
     pub tag: String,
     pub archives: BTreeMap<String, Archive>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta: Option<delta::Delta>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -130,7 +134,7 @@ pub fn latest_data(region: &str) -> Result<DataRelease> {
         .call()?
         .body_mut()
         .with_config()
-        .limit(1024 * 1024)
+        .limit(8 * 1024 * 1024)
         .read_to_vec()?;
     check_bytes(&bytes, asset.size, digest(asset)?)?;
     let manifest: Manifest = parse_json(&bytes)?;
@@ -147,10 +151,7 @@ fn validate_manifest(manifest: &Manifest, release: &Release, region: &str) -> Re
             && manifest.header.source_region == region,
         "統合データの版・地域・形式が一致しません"
     );
-    ensure!(
-        manifest.revision.len() == 40 && manifest.revision.bytes().all(|b| b.is_ascii_hexdigit()),
-        "不正な原本commit"
-    );
+    validate_revision(&manifest.revision)?;
     // 公開manifestの全ZIPを対象とする。未知の追加フォルダも同じ契約で検証する。
     ensure!(
         !manifest.archives.is_empty() && manifest.archives.len() <= 64,
@@ -173,33 +174,63 @@ fn validate_manifest(manifest: &Manifest, release: &Release, region: &str) -> Re
             "必須ZIPがありません: {folder}"
         );
     }
+    let mut folders = BTreeSet::new();
     for (folder, archive) in &manifest.archives {
-        safe_path(folder)?;
         ensure!(
-            !folder.contains('/')
-                && archive.file == format!("{folder}.zip")
-                && archive.size > 0
-                && archive.uncompressed_size <= 8 * 1024 * 1024 * 1024
-                && archive.file_count <= 500_000,
-            "ZIP定義が不正です: {folder}"
+            folders.insert(folder.to_lowercase()),
+            "ZIPフォルダが重複しています: {folder}"
         );
-        asset_url(
-            &archive.url,
-            DATA_REPOSITORY,
-            &release.tag_name,
-            &archive.file,
-        )?;
-        let asset = release
-            .assets
-            .iter()
-            .find(|a| a.name == archive.file)
-            .context("manifestのZIPがリリースにありません")?;
-        ensure!(
-            asset.size == archive.size && digest(asset)? == archive.sha256,
-            "ZIPの配布情報が一致しません"
-        );
+        validate_archive(release, folder, archive, "")?;
+    }
+    if let Some(delta) = &manifest.delta {
+        delta.validate(manifest, release)?;
     }
     Ok(())
+}
+
+fn validate_revision(revision: &str) -> Result<()> {
+    ensure!(
+        revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit()),
+        "不正な原本commit"
+    );
+    Ok(())
+}
+
+fn validate_archive(
+    release: &Release,
+    folder: &str,
+    archive: &Archive,
+    prefix: &str,
+) -> Result<()> {
+    zip_path(folder)?;
+    ensure!(
+        !folder.contains('/')
+            && archive.file == format!("{prefix}{folder}.zip")
+            && archive.size > 0
+            && archive.uncompressed_size <= 8 * 1024 * 1024 * 1024
+            && archive.file_count <= 500_000,
+        "ZIP定義が不正です: {folder}"
+    );
+    asset_url(
+        &archive.url,
+        DATA_REPOSITORY,
+        &release.tag_name,
+        &archive.file,
+    )?;
+    let asset = archive_asset(release, archive)?;
+    ensure!(
+        asset.size == archive.size && digest(asset)? == archive.sha256,
+        "ZIPの配布情報が一致しません"
+    );
+    Ok(())
+}
+
+fn archive_asset<'a>(release: &'a Release, archive: &Archive) -> Result<&'a Asset> {
+    release
+        .assets
+        .iter()
+        .find(|a| a.name == archive.file)
+        .context("manifestのZIPがリリースにありません")
 }
 
 pub fn app_version(tag: &str) -> Option<semver::Version> {
@@ -468,7 +499,7 @@ pub fn extract(
         );
         if let Some(folder) = folder {
             ensure!(
-                name == folder || name.starts_with(&format!("{folder}/")),
+                (name == folder && entry.is_dir()) || name.starts_with(&format!("{folder}/")),
                 "ZIPのフォルダが一致しません"
             );
         }
@@ -562,6 +593,10 @@ fn install_data_mode(
     let directory = root.join("assets/releases");
     fs::create_dir_all(&directory)?;
     let _lock = lock(&root.join("download.lock"))?;
+    ensure!(
+        directory.canonicalize()?.starts_with(root.canonicalize()?),
+        "原本保存先が管理フォルダ外です"
+    );
     let destination = directory.join(&data.release.tag_name);
     if let Ok(installed) = installed(&destination) {
         ensure!(
@@ -605,38 +640,34 @@ fn install_data_mode(
         fs::remove_dir_all(&pending)?;
     }
     fs::create_dir(&pending)?;
+    let reusable = (!force)
+        .then(|| delta::Base::open(&directory, &data.manifest, progress))
+        .flatten();
+    let downloads = root.join("updates/downloads");
     let result = (|| -> Result<()> {
         let mut files = BTreeMap::new();
         for (position, (folder, archive)) in data.manifest.archives.iter().enumerate() {
+            if let Some(base) = &reusable
+                && let Some(reconstructed) =
+                    base.reconstruct(data, folder, archive, &pending, &downloads, progress)?
+            {
+                files.extend(reconstructed);
+                continue;
+            }
             progress(format!(
                 "ZIP {}/{}: {}",
                 position + 1,
                 data.manifest.archives.len(),
                 archive.file
             ));
-            let asset = data
-                .release
-                .assets
-                .iter()
-                .find(|a| a.name == archive.file)
-                .context("配布ファイルなし")?;
-            let path = download(asset, &root.join("updates/downloads"), progress)?;
-            let extracted = extract(
-                &path,
+            files.extend(install_archive(
+                &data.release,
+                archive,
+                folder,
                 &pending,
-                Some(folder),
-                archive.uncompressed_size,
-                archive.file_count,
+                &downloads,
                 progress,
-            )?;
-            ensure!(
-                extracted.len() == archive.file_count
-                    && extracted.values().map(|d| d.size).sum::<u64>() == archive.uncompressed_size,
-                "ZIPの展開件数・サイズ不一致: {folder}"
-            );
-            files.extend(extracted);
-            // 展開済み原本を保持し、巨大ZIPの二重保存で初回の空き容量を圧迫しない。
-            fs::remove_file(path)?;
+            )?);
         }
         let installed = Installed {
             release: data.clone(),
@@ -652,10 +683,6 @@ fn install_data_mode(
             data.release.tag_name,
             std::process::id()
         ));
-        ensure!(
-            directory.canonicalize()?.starts_with(root.canonicalize()?),
-            "原本保存先が管理フォルダ外です"
-        );
         if destination.exists() {
             fs::rename(&destination, &backup)?;
         }
@@ -681,6 +708,44 @@ fn install_data_mode(
     }
     result?;
     Ok(destination)
+}
+
+fn install_archive(
+    release: &Release,
+    archive: &Archive,
+    folder: &str,
+    pending: &Path,
+    downloads: &Path,
+    progress: &impl Fn(String),
+) -> Result<BTreeMap<String, Descriptor>> {
+    let path = download(archive_asset(release, archive)?, downloads, progress)?;
+    let extracted = extract(
+        &path,
+        pending,
+        Some(folder),
+        archive.uncompressed_size,
+        archive.file_count,
+        progress,
+    )?;
+    check_folder(&extracted, archive, folder)?;
+    // 展開済み原本を保持し、巨大ZIPの二重保存で初回の空き容量を圧迫しない。
+    fs::remove_file(path)?;
+    Ok(extracted)
+}
+
+fn check_folder(
+    files: &BTreeMap<String, Descriptor>,
+    archive: &Archive,
+    folder: &str,
+) -> Result<()> {
+    let size = files
+        .values()
+        .try_fold(0u64, |total, file| total.checked_add(file.size));
+    ensure!(
+        files.len() == archive.file_count && size == Some(archive.uncompressed_size),
+        "ZIPの展開件数・サイズ不一致: {folder}"
+    );
+    Ok(())
 }
 
 fn source_path_is_complete(root: &Path, name: &str, descriptor: &Descriptor) -> bool {

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {createAudioPreview} from '../src/shared/browser/audio-preview.js';
 import {readSortiePreferences,toggleSortieItem,sortieEnemyLinksHtml,sortieItemsHtml} from '../sortie-view.js';
 import {readFileSync} from 'node:fs';
+import {selectBattleArtwork} from '../battle-support.js';
 import {battleViewportWidth,phoneCanvasSize,phoneHudPoint,battlePlaybackRate} from '../battle-view.js';
 
 const local={getItem:()=>JSON.stringify({formation:7,items:{speedup:true},speed:3})},session={getItem:()=>JSON.stringify({formation:1,speed:2})};
@@ -12,6 +13,20 @@ assert.equal(readSortiePreferences(local,session).formation,7);assert.equal(read
 assert.equal(readSortiePreferences({getItem(){throw Error('blocked');}},session).formation,1);
 const items={};let speed=2;speed=toggleSortieItem(items,speed,'speedup');assert.equal(speed,2);assert.equal(items.speedup,true);speed=toggleSortieItem(items,speed,'speedup');assert.equal(speed,3);speed=toggleSortieItem(items,speed,'speedup');assert.equal(items.speedup,false);
 const manifest=JSON.parse(readFileSync(new URL('../images/native-battle/manifest.json',import.meta.url),'utf8').replace(/^\uFEFF/,''));
+const originalHashes={[manifest.soundSource.path]:manifest.soundSource.sha256};
+for(const atlas of Object.values(manifest.atlases))for(const [path,source] of Object.entries(atlas.sources))originalHashes[path]=source.sha256;
+assert.deepEqual(selectBattleArtwork(manifest,originalHashes).differences,[]);
+const currentHashes={...originalHashes};
+const updatedAtlases=['img100_ja','img015','img031_ja'];
+for(const name of updatedAtlases)Object.assign(currentHashes,manifest.atlases[name].compatibleSources);
+const currentArtwork=selectBattleArtwork(manifest,currentHashes);
+assert.equal(currentArtwork.soundMatches,true);
+assert.deepEqual(currentArtwork.differences,[]);
+for(const name of updatedAtlases)assert.equal(currentArtwork.atlas.atlases[name].url,'/api/asset/'+manifest.atlases[name].image);
+delete currentHashes['ImageData/img015.imgcut'];
+const fallback=selectBattleArtwork(manifest,currentHashes);
+assert.equal(fallback.atlas.atlases.img015.url,manifest.atlases.img015.url);
+assert.ok(fallback.differences.some(({path,missing})=>path==='ImageData/img015.imgcut'&&missing));
 for(const [on,speed,cut] of [[false,2,6],[true,2,0],[true,3,16]]){
  const rect=manifest.atlases.mapicon.rects[cut],markup=sortieItemsHtml(manifest,{speedup:on},speed).split('</button>')[0];
  const size=cut===16?41:36;
@@ -22,8 +37,8 @@ for(const [on,speed,cut] of [[false,2,6],[true,2,0],[true,3,16]]){
 }
 for(const [ratio,expected]of [['20:9',1422],['16:9',1138],['18:9',1280],['21:9',1493]]){assert.equal(battleViewportWidth(ratio,300,600),expected);assert.equal(battleViewportWidth(ratio,1600,600),expected);}
 assert.equal(battleViewportWidth('auto',960,640),960);assert.equal(battleViewportWidth('unknown',960,640),1422);
-assert.deepEqual(phoneCanvasSize(1422,{width:800,height:360},3),[1600,720]);
-assert.deepEqual(phoneCanvasSize(1920,{width:1920,height:640},3),[1600,533]);
+assert.deepEqual(phoneCanvasSize(1422,{width:800,height:360},3),[2400,1080]);
+assert.deepEqual(phoneCanvasSize(1920,{width:1920,height:640},3),[5760,1920]);
 assert.deepEqual(phoneCanvasSize(1422,{width:800,height:360},1),[800,360]);
 assert.deepEqual(phoneHudPoint({x:70,y:550},1422,{left:34,right:12},2),{x:36,y:550});
 assert.deepEqual(phoneHudPoint({x:1280,y:550},1422,{left:34,right:12},2),{x:1292,y:550});
@@ -166,10 +181,13 @@ const {sortieFixedMoney}=await import('../sortie-view.js');
 const fixedMap={rules:[{id:0,parameters:[25000]}]};
 assert.equal(sortieFixedMoney({rules:[]}),null);assert.equal(sortieFixedMoney(fixedMap),25000);assert.equal(sortieFixedMoney(fixedMap,0),0);assert.equal(sortieFixedMoney(fixedMap,10000000),10000000);
 for(const value of [-1,1.5,NaN,10000001])assert.throws(()=>sortieFixedMoney(fixedMap,value));
-const {sceneKeyboardView}=await import('../src/features/stages/scene-controls.js');
+const {sceneGestureView,sceneKeyboardView}=await import('../src/features/stages/scene-controls.js');
 const camera={center:3000,zoom:1,minimum:.5,maximum:1,viewport_width:1000};
 assert.equal(sceneKeyboardView(camera,'cameraLeft').center,2900);assert.equal(sceneKeyboardView(camera,'cameraRight').center,3100);assert.equal(sceneKeyboardView(camera,'cameraIn').zoom,1);
 assert.equal(sceneKeyboardView({...camera,zoom:.5},'cameraOut').zoom,.5);
+const wideBattle={center:1000,width:2000,zoom:.49,minimum:.49,maximum:.8803,cameraWidth:960,viewport_width:1422};
+assert.equal(sceneGestureView(wideBattle,{x:600,distance:2},{x:1300,distance:1},{left:0,width:1422}).center,480/.49);
+assert.equal(sceneGestureView(wideBattle,{x:1300,distance:2},{x:600,distance:1},{left:0,width:1422}).center,480/.49+40.8);
 // 自動セットで移る既存キャラのLv・本能・玉はそのまま保持する。
 const {applyComboPlan,activeFormationCombos}=await import('../formation-combos.js');
 const comboMember={unitId:45,form:2,level:59,plus:1,talents:{0:5},orbs:[12]};

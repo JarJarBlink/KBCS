@@ -8,6 +8,16 @@
 
 `Source::open`はrelease.jsonのあるフォルダをGitなしで開く。`integrated_dataset`はres/Unit_Explanation*_ja.csvから名前/説明を取り、Data/unit*.csvに実在する行数までを形態とする。例: ID736は説明3行・能力2行であり、第3形態を作らない。説明の元ファイルは全行保存する。以前のWeb補完別称/海外版補完は新ZIPの原本に含まれず、旧生成物から黙って混ぜない。
 
+## 差分更新
+
+`latest_data` は公開マニフェストの `delta.base` と `delta.archives` を読む。ZIPの名前、配布URL、サイズ、SHA-256は完全ZIPと同じ検証を通す。`install_data` は保存済み原本のタグ・revision・ヘッダーが基準版と一致するときに差分を選ぶ。各フォルダの完全ZIPのSHA-256が一致する場合は、同じ内容を再利用し、空の差分ZIPの取得も省く。
+
+`Base::reconstruct` は差分ZIPをステージング領域に展開した後、差し替え・削除の対象外のファイルをハードリンクで再利用する。リンクできない場合はコピーし、どちらも最大8並列でSHA-256を照合する。更新・修復時は新しい原本を別フォルダへ書き、共有した原本ファイルを直接書き換えない。合成結果の件数・総バイト数を新版マニフェストと照合し、通常の取り込み処理が新しいDBを生成・公開する。基準版がなければ完全ZIPを使う。基準原本の欠損や差分の不足がある場合はそのフォルダだけ完全ZIPへ切り替える。差分ZIPの通信や検証に失敗した場合は再試行できるエラーにする。修復メニューは完全ZIPによる再取得を維持する。
+
+JP 16.0.0から16.0.3（`integrated-jp-1600030-7-1`）の配布マニフェストでは、10フォルダすべてで完全ZIPのSHA-256が一致し、差分の追加・変更・削除は0件。基準版の原本を保持している場合はZIPを転送せず、16.0.3の版情報でDBを生成する。
+
+## 保存と接続
+
 取り込みの公式schema8/importer13は維持する。原本commit/buildId/manifestの識別が異なるため新snapshotを作成し、成功時だけcurrent.jsonを切り替える。metadataにrelease_tag/release_publishedを追加する。編成・持ち物・設定は従来のuser領域を維持する。名前の出典は実際の説明CSV。従来Git原本のSource::dataset経路も残す。
 
 画像は`source::asset`がDBの採用元SHAと展開済み原本を検証して読む。`stage_media::audio`は同じDBのassets/sndNNN→music/sndNNNを優先し、ない曲だけ旧固定索引へ戻す。CAFの既存PCM→WAV変換を共用する。`music_catalog`も原本の音源索引を合成し、ステージ情報の「未収録」判定を更新する。

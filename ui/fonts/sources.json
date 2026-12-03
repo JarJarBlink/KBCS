@@ -14,5 +14,13 @@
     "output": "NotoSansCJKJP.woff2",
     "outputSha256": "16a8619eec675c49a679d2eb3861e9d22e3cc90f05243e8911a2f43937b63c8f",
     "notice": "https://android.googlesource.com/platform/external/noto-fonts/+/f1fe27f9777986e0f5973b4e6dda8be9dae49a95/notosanscjk/NOTICE?format=TEXT"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/Japanese/NotoSansCJKjp-Bold.otf",
+    "sha256": "e53dcb0dcb2922e45d01aae1ebd2f382bb81d4229b18b6b883bd170678af1f76",
+    "collectionIndex": null,
+    "output": "NotoSansCJKJP-Bold.woff2",
+    "outputSha256": "8806d94bf8b758e2a85a13cc0773fa1049749378bfaa47aa1e66be83079f2e2a",
+    "notice": "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/LICENSE"
   }
 ]

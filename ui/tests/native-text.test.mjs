@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createNotificationTextRasterizer,prepareNativeText} from '../native-text.js';
+import {createNotificationTextRasterizer,prepareBattleText,prepareNativeText} from '../native-text.js';
 
 test('text preparation keeps the browser fallback when a font fails', async t=>{
  const calls=[];
  globalThis.document={fonts:{load:async (query,text)=>{
   calls.push([query,text]);
   if(text==='A')return [{family:'"KBCS Roboto"',status:'loaded'}];
+  if(query.startsWith('700'))return [{family:'"KBCS Noto CJK JP Bold"',status:'loaded'}];
   throw new Error('invalid font');
  }}};
  t.after(()=>delete globalThis.document);
@@ -14,10 +15,17 @@ test('text preparation keeps the browser fallback when a font fails', async t=>{
  const pending=prepareNativeText();
  assert.equal(prepareNativeText(),pending);
  assert.deepEqual(await pending,{
-  renderer:'browser-legacy',reason:'android-reference-pending',
+  renderer:'browser-legacy',reason:'android-reference-pending',weight:400,
   fonts:[{family:'KBCS Roboto',status:'loaded'},{family:'KBCS Noto CJK JP',status:'error',message:'invalid font'}],
  });
- assert.deepEqual(calls,[['400 16px "KBCS Roboto"','A'],['400 16px "KBCS Noto CJK JP"','\u3042']]);
+ const bold=prepareBattleText();
+ assert.equal(prepareBattleText(),bold);
+ assert.equal((await bold).weight,700);
+ assert.deepEqual((await bold).fonts.map(({status})=>status),['loaded','loaded']);
+ assert.deepEqual(calls,[
+  ['400 16px "KBCS Roboto"','A'],['400 16px "KBCS Noto CJK JP"','\u3042'],
+  ['700 16px "KBCS Roboto"','A'],['700 16px "KBCS Noto CJK JP Bold"','\u3042'],
+ ]);
  assert.equal(console.warn.mock.callCount(),1);
 });
 
@@ -43,7 +51,7 @@ test('the optional 30px notification preview uses the measured bitmap height and
  const preview=createNotificationTextRasterizer(true)('sample','#ff0');
  assert.deepEqual([legacy.w,legacy.h,draws[0].y],[180,39,31]);
  assert.deepEqual([preview.w,preview.h,draws[1].y],[185,35,28]);
- assert.match(draws[0].font,/^400 30px/);
- assert.match(draws[1].font,/^700 30px/);
+ assert.match(draws[0].font,/^700 30px .*"KBCS Noto CJK JP Bold"/);
+ assert.equal(draws[1].font,draws[0].font);
  assert.equal(draws[1].color,'#ff0');
 });

@@ -8,9 +8,17 @@ export function battleViewportWidth(choice,width,height){
 
 // ネイティブの座標系と、スマホ画面へ出力する物理画素数を分ける。
 export function phoneCanvasSize(width,box,dpr){
- const scale=Math.min(box.width/width*dpr,box.height/640*dpr,1600/width,720/640);
- const pixels=Math.max(1,Math.round(width*scale));
- return [pixels,Math.max(1,Math.round(640*pixels/width))];
+ const scale=phoneContentScale(width,box)*dpr;
+ return [Math.max(1,Math.round(width*scale)),Math.max(1,Math.round(640*scale))];
+}
+
+const phoneContentScale=(width,box)=>Math.min(box.width/width,box.height/640);
+
+export function phoneHudInsets(width,box,left,right){
+ const scale=phoneContentScale(width,box);
+ if(scale<=0)return [0,0];
+ const gutter=(box.width-width*scale)/2;
+ return [left,right].map(inset=>Math.ceil(Math.max(0,inset-gutter)/scale));
 }
 
 // 005d2408・005d1f2cは左右の安全幅を別々に使う。入力だけ逆変換して原本の矩形へ渡す。
@@ -24,7 +32,7 @@ export function phoneHudPoint(point,width,{left,right},icons){
 // 終了演出の操作権と拡大上限は戦闘コアが返す。
 export function battleCameraView(state,runtime,camera,width){
  if(state.intro<24||state.paused||runtime.endCameraActive)return null;
- return {...camera,viewport_width:width,maximum:runtime.cameraMaximum??1};
+ return {...camera,viewport_width:width,cameraWidth:960,maximum:runtime.cameraMaximum??1};
 }
 
 // 指定速度は通常の1倍基準。0は本家スピードアップの設定に従う。

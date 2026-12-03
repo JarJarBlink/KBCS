@@ -1,9 +1,9 @@
 ﻿import {comboAvailable,partialCalculation,battlePrecisionReasons} from './effect-support.js';
-import {nativeFont} from './native-font.js';
-import {prepareNativeText} from './native-text.js';
+import {battleFont} from './native-font.js';
+import {prepareBattleText} from './native-text.js';
 import {readBattleKeys,defaultBattleKeys,battleKeyAction,editableKeyTarget} from './keyboard.js';
 import {createSessionId} from './src/shared/browser/session-id.js';
-import {battleAspects,battleViewportWidth,phoneCanvasSize,phoneHudPoint,battleCameraView,battlePlaybackRate,battleFpsLimits,battlePresentationClock,accumulateBattleTicks} from './battle-view.js';
+import {battleAspects,battleViewportWidth,phoneCanvasSize,phoneHudInsets,phoneHudPoint,battleCameraView,battlePlaybackRate,battleFpsLimits,battlePresentationClock,accumulateBattleTicks} from './battle-view.js';
 import {audioBlobUrl} from './src/shared/browser/audio-preview.js';
 import {createBattleResults} from './battle-results.js';
 import {createBattleSounds} from './battle-audio.js';
@@ -12,6 +12,8 @@ import {catalog} from './simulation-profile.js';
 import {stageSceneInput,createStagePainter,stageMediaStats} from './src/features/stages/native-media.js';
 import {createBattleMonitor} from './battle-monitor.js';
 import {createBattleFrameClient} from './battle-frame.js';
+import {createPhoneRuntime} from './phone-runtime.js';
+import {requestPopupLayouts} from './battle-result-popup.js';
 import {initializeSceneGestures,createSceneMotion} from './src/features/stages/scene-controls.js';
 import {sortieFixedMoney} from './sortie-view.js';
 import {prepareBattleInfo,drawBattleInfo,drawBattleSlotOrbs} from './battle-info.js';
@@ -30,22 +32,18 @@ export function battleScreenConfiguration(database,snapshot){
  const speed=mask&1&&snapshot.speed===3?3:2;
  return {config:{worker_level:facility('worker'),wallet_level:facility('wallet'),attack_level:facility('cannonAttack'),charge_level:facility('cannonCharge'),chapter:['EOC','EOCZ'].includes(map.series)?map.number:3,income_treasure:treasure(3),wallet_treasure:treasure(4),charge_treasure:treasure(1),speed_treasure:treasure(17),income_combo:combo(8),wallet_combo:combo(9),charge_combo:combo(7),charge_start_combo:combo(3),items:mask|1,speed,fixed_money:rule?fixed*100:-1,costs:deployment.slots.map(v=>v.cost),present:formation.slots.map(v=>Number(!!v)),blocked:deployment.slots.map(v=>v.reasons)},itemsOn:mask,speedMode:mask&1?speed-1:0,worker:items.rich||rule?7:Math.min(7,combo(4)),money:rule?fixed*100:combo(5)*100};
 }
-export async function prepareBattleScreen(database,snapshot,assets,signal,report,enemies,{phone=false,onFailure}={}){
- const [atlas,options,textDiagnostics]=await Promise.all([readBattleJson('/images/native-battle/manifest.json',{signal}),readBattleJson('/api/battle-options',{signal}),prepareNativeText()]);
- let presentationDifferences=[];
- if(atlas.buildId!==snapshot.buildId||atlas.version!==snapshot.version){
-  const sources=Object.values(atlas.atlases).flatMap(value=>Object.entries(value.sources)),paths=[...new Set([...sources.map(([path])=>path),atlas.soundSource.path])];
-  const hashes=await readBattleJson('/api/asset-hashes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(paths),signal});
-  if(hashes[atlas.soundSource.path]!==atlas.soundSource.sha256)throw Error('戦闘音声の設定とDBの原本が異なります');
-  presentationDifferences=[...new Map(sources)].flatMap(([path,source])=>hashes[path]===source.sha256?[]:[{path,missing:hashes[path]==null}]);
- }
+export async function prepareBattleScreen(database,snapshot,assets,signal,report,enemies,battleArtwork,{phone=false,onFailure}={}){
+ const textPreparation=prepareBattleText();
+ const {atlas,differences:presentationDifferences,soundMatches}=battleArtwork;
+ if(!soundMatches&&(atlas.buildId!==snapshot.buildId||atlas.version!==snapshot.version))throw Error('戦闘音声の設定とDBの原本が異なります');
+ const options=await readBattleJson('/api/battle-options',{signal});
  const forms=snapshot.formation.slots.map(member=>member&&database.units.find(v=>v.id===member.unitId)?.forms.find(v=>v.index===member.form));
  const atlasUrls=new Map(Object.values(atlas.atlases).map(v=>[v.image,v.url]));
  const mediaVersion=phone?'?'+new URLSearchParams({build:snapshot.buildId}):'';
  const paths=[...new Set([...Object.values(atlas.atlases).map(v=>v.image),...forms.filter(Boolean).map(v=>v.icon)])];
  let count=0;
  const images=new Map();
- for(const path of paths){signal.throwIfAborted();const url=atlasUrls.get(path);const image=(url?null:assets.images.get(path))||new Image();if(!image.src)image.src=url||'/api/asset/'+path+mediaVersion;try{await image.decode();}catch{throw Error('戦闘UI画像を読み込めません：'+path);}signal.throwIfAborted();images.set(path,image);report('戦闘UI',++count,paths.length);}
+ for(const path of paths){signal.throwIfAborted();const url=atlasUrls.get(path);const image=(url?null:assets.images.get(path))||new Image();if(!image.src)image.src=(url||'/api/asset/'+path)+(url?.startsWith('/images/')?'':mediaVersion);try{await image.decode();}catch{throw Error('戦闘UI画像を読み込めません：'+path);}signal.throwIfAborted();images.set(path,image);report('戦闘UI',++count,paths.length);}
  const values=battleScreenConfiguration(database,snapshot);
  const info=await prepareBattleInfo(database,snapshot,signal);
  // 一覧の状態アイコンも幕が開く前にデコードする。
@@ -63,6 +61,8 @@ export async function prepareBattleScreen(database,snapshot,assets,signal,report
  // 後の曲の取得は開始を待たせない。将来の切替入口は読込完了を確認する。
  const optionalAudio=tracks=>Promise.all(tracks.map(async track=>{try{await loadAudio(track);}catch(error){if(error.name!=='AbortError')audioErrors.set(track.id,error.message);}}));
  if(!phone)void optionalAudio(tracks.slice(1));
+ const textDiagnostics=await textPreparation;
+ signal.throwIfAborted();
  return {phone,database,enemies,statusImages,atlas,options,forms,info,images,sceneImages:assets.images,audioUrls,audioErrors,presentationDifferences,textDiagnostics,
   preloadMusic:ids=>optionalAudio([...new Set([...tracks.map(track=>track.id),...ids])].filter(id=>id>=0).map(id=>({id}))),
   mediaVersion,report,onFailure,dispose:()=>{signal.removeEventListener('abort',dispose);dispose();},...values};
@@ -136,7 +136,7 @@ export async function startBattleScreen(root,canvas,scene,snapshot,resources,onR
  }
  const sounds=createBattleSounds(resources.audioErrors,resources.atlas.sounds,{preloadedOnly:phone,version:resources.mediaVersion}),tints=new Map();
  const pixel8TextPreview=!phone&&new URLSearchParams(globalThis.location?.search).get('text-preview')==='pixel8';
- const results=createBattleResults(controls,{summary:!phone,pixel8TextPreview});
+ const results=createBattleResults(controls,{summary:!phone,pixel8TextPreview,loadLayouts:input=>localBattle?localBattle.popupLayouts(input):requestPopupLayouts(input)});
  let leftInset=0,rightInset=0;
  if(!phone)sounds.preload([8,9,10,11,15,19,20,21,22,23,24,25,26,27,28,29,36,37,42,44,45,50,57,59,60,61,65,70,71,72,73,74,83,84,85,86,90,105,106,110,111,112,124,137,138,139,159,162,167,168,169,188,189,194]);
  function tinted(image,cut,color,key){
@@ -146,9 +146,9 @@ export async function startBattleScreen(root,canvas,scene,snapshot,resources,onR
   const choice=large?'auto':aspect.value;
   const box=canvas.parentElement.getBoundingClientRect(),width=battleViewportWidth(choice,box.width,box.height);
   if(phone){
-   const safe=window.top.getComputedStyle(window.top.document.documentElement),scale=640/Math.max(1,box.height);
-   leftInset=Math.round((parseFloat(safe.getPropertyValue('--phone-safe-left'))||0)*scale);
-   rightInset=Math.round((parseFloat(safe.getPropertyValue('--phone-safe-right'))||0)*scale);
+   const safe=window.top.getComputedStyle(window.top.document.documentElement);
+   const [left,right]=phoneHudInsets(width,box,parseFloat(safe.getPropertyValue('--phone-safe-left'))||0,parseFloat(safe.getPropertyValue('--phone-safe-right'))||0);
+   if(left!==leftInset||right!==rightInset){leftInset=left;rightInset=right;++cameraVersion;}
   }
   document.dispatchEvent(new CustomEvent('kbcs:battle-view',{detail:{ratio:choice==='auto'?null:width/640}}));
   const [pixels,height]=phone?phoneCanvasSize(width,box,window.devicePixelRatio||1):[width,640];
@@ -202,10 +202,10 @@ export async function startBattleScreen(root,canvas,scene,snapshot,resources,onR
    scheduleUpdate();
   });
  }
- let phoneTextures,lastPhoneStats=-Infinity;
+ let phoneTextures,lastPhoneStats=-Infinity,localBattle;
  function phoneStats(){
   const now=performance.now();if(!phone||now-lastPhoneStats<250)return undefined;lastPhoneStats=now;
-  return {...timing,...frames.stats(),clock:now,paints,firstPaint,lastPaint,activeMs,activePaints,fpsLimit:Number(fps.value),lag:accumulator,images:stageMediaStats(resources.sceneImages),playbackPaused};
+  return {...timing,...(localBattle||frames).stats(),clock:now,paints,firstPaint,lastPaint,activeMs,activePaints,fpsLimit:Number(fps.value),lag:accumulator,images:stageMediaStats(resources.sceneImages),playbackPaused};
  }
  async function update(ticks,stepping=false){
   inspectionDirty=false;
@@ -214,19 +214,27 @@ export async function startBattleScreen(root,canvas,scene,snapshot,resources,onR
   if(ticks||immediate)pointer.phase=0;control=0;
   const version=cameraVersion,sentSettings=settingsVersion,sentKeys=keySerial;
   const sceneInput=stageSceneInput(snapshot.stage,{center:camera.center,zoom:camera.zoom,showEnemy:true,showPlayer:true,showEffects:true,session});
-  const {value:next,timing:measured}=await frames.load({session,input,cheats,skipCombos,compact:true,inspection:inspector?.query(performance.now(),stepping||immediate),focusActor:details?.focus(),phoneStats:phoneStats(),scene:{...sceneInput,viewportWidth:screenWidth}},requestController.signal);
+  const payload={session,input,cheats,skipCombos,compact:true,inspection:inspector?.query(performance.now(),stepping||immediate),focusActor:details?.focus(),phoneStats:localBattle?undefined:phoneStats(),scene:{...sceneInput,viewportWidth:screenWidth,safeLeft:leftInset}};
+  const loaded=await (localBattle||frames).load(payload,requestController.signal),{value:next,timing:measured}=loaded;
   if(phone&&next.scene&&!next.scene.textures.length)next.scene.textures=phoneTextures;
   Object.assign(timing,measured);timing.coreMs=next.coreMs;
   if(stopped)return;appliedSettings=sentSettings;
+  localBattle?.publish(loaded,phoneStats());
   accrueClock(performance.now());
   // 0tickキーの後に届いた同一Fの古い描画応答で、押下状態を巻き戻さない。
   if(sentKeys===keySerial||next.state.ui_frame>state.ui_frame||next.state.frame>state.frame){state=next.state;view=next.layout;}runtime=next.runtime;
   if(runtime.precision?.status==='partial'&&precisionWarning.hidden){
-   const heading=document.createElement('p'),list=document.createElement('ul');heading.textContent=partialCalculation;
-   for(const reason of battlePrecisionReasons(runtime.precision.issues,{dataVersion:snapshot.version,calculationVersion:catalog.version,rules:snapshot.map.rules,combos:resources.database.combos})){
-    const item=document.createElement('li');item.textContent=reason;list.append(item);
+   const issues=runtime.precision.issues,details={dataVersion:snapshot.version,calculationVersion:catalog.version,rules:snapshot.map.rules,combos:resources.database.combos};
+   for(const reason of battlePrecisionReasons(issues.filter(issue=>issue.domain==='ruleset'),details)){
+    const version=document.createElement('p');version.textContent=reason;precisionWarning.append(version);
    }
-   precisionWarning.append(heading,list);precisionWarning.hidden=false;
+   const effects=battlePrecisionReasons(issues.filter(issue=>issue.domain!=='ruleset'),details);
+   if(effects.length){
+    const heading=document.createElement('p'),list=document.createElement('ul');heading.textContent=partialCalculation;
+    for(const reason of effects){const item=document.createElement('li');item.textContent=reason;list.append(item);}
+    precisionWarning.append(heading,list);
+   }
+   precisionWarning.hidden=false;
   }
   persistOptions();
   results.update(runtime,screenWidth,resources.atlas);
@@ -316,17 +324,10 @@ export async function startBattleScreen(root,canvas,scene,snapshot,resources,onR
   context.restore();
   const [pauseX,pauseY,pauseW,pauseH]=view.pause_icon;
   sprite('img002_ja',2,leftInset+pauseX-slide,pauseY,pauseW,pauseH);
-  const hud=runtime.hud,scale=hud.scale;
-  for(let side=0;side<2;++side){
-   const [x,y]=hud.anchors[side],[hp,maximum,unknown]=hud.health[side];
-   if(unknown){const cut=resources.atlas.atlases.img001_ja.rects[108];for(let i=0;i<7;++i){sprite('img001_ja',108,x-(7-i)*cut[2]*scale,y,cut[2]*scale,cut[3]*scale);sprite('img001_ja',108,x+(18+i*cut[2])*scale,y,cut[2]*scale,cut[3]*scale);}}
-   else{number(hp,57,x,y,0,scale);number(maximum,57,x+18*scale,y,0,scale,true);}
-   sprite('img001_ja',67,x,y,18*scale,18*scale);
-  }
   for(const [cut,x,y,w,h] of view.item_icons)if(w)sprite('mapicon',cut,x-rightInset,y-slide,w,h);
-  const [warning,warningX,warningY]=hud.warning;
+  const [warning,warningX,warningY]=runtime.hud.warning;
   if(warning){
-   context.font=nativeFont(30);context.textAlign='center';context.textBaseline='top';context.fillStyle='#000';
+   context.font=battleFont(30);context.textAlign='center';context.textBaseline='top';context.fillStyle='#000';
    const text=resources.atlas.deploymentWarnings[warning-1];
    for(let y=-2;y<=2;++y)for(let x=-2;x<=2;++x)context.fillText(text,warningX+x,warningY+y);
    context.fillStyle='#ff0';context.fillText(text,warningX,warningY);context.textBaseline='alphabetic';
@@ -334,7 +335,7 @@ export async function startBattleScreen(root,canvas,scene,snapshot,resources,onR
   if(view.description_box[2]){
    context.save();context.translate(-rightInset,0);
    context.fillStyle='rgba(255,255,255,'+(216/255)+')';context.fillRect(...view.description_box);context.beginPath();const points=view.description_arrow;context.moveTo(points[0],points[1]);context.lineTo(points[2],points[3]);context.lineTo(points[4],points[5]);context.closePath();context.fill();
-   const item=resources.atlas.items[state.description_item],lines=state.description_item===0&&resources.config.speed===2?resources.atlas.normalSpeedLines:[item.name,...item.lines];context.font=nativeFont(30);context.textAlign='center';context.textBaseline='top';
+   const item=resources.atlas.items[state.description_item],lines=state.description_item===0&&resources.config.speed===2?resources.atlas.normalSpeedLines:[item.name,...item.lines];context.font=battleFont(30);context.textAlign='center';context.textBaseline='top';
    for(let i=0;i<lines.length;++i){context.fillStyle=i===0&&state.description_item===0&&resources.config.speed===3?'#f0f':'#000';context.fillText(lines[i],screenWidth-363,145+i*36,690);}context.textBaseline='alphabetic';
    context.restore();
   }
@@ -348,8 +349,8 @@ export async function startBattleScreen(root,canvas,scene,snapshot,resources,onR
   }
   if(intro?.combo&&intro.layout.age>=6&&!skipCombos){
    const {layout,combo}=intro;context.textAlign='center';context.textBaseline='top';
-   context.fillStyle='#fff';context.font=nativeFont(40);context.fillText(combo.name,layout.text_x,layout.text_y[0]);
-   context.fillStyle=layout.blink<2?'#ff0':'#f0f';context.font=nativeFont(26);context.fillText(combo.effect,layout.text_x,layout.text_y[1]);
+   context.fillStyle='#fff';context.font=battleFont(40);context.fillText(combo.name,layout.text_x,layout.text_y[0]);
+   context.fillStyle=layout.blink<2?'#ff0':'#f0f';context.font=battleFont(26);context.fillText(combo.effect,layout.text_x,layout.text_y[1]);
    if(combo.group!==-1){context.fillStyle='#fff';context.fillText(combo.groupName,layout.text_x,layout.text_y[2]);}context.textBaseline='alphabetic';
    sprite('img004_ja',8,...layout.skip);
   }
@@ -360,7 +361,7 @@ export async function startBattleScreen(root,canvas,scene,snapshot,resources,onR
   if(view.info_box[2]){
    nineSlice('img002_ja',48,49,...view.info_box);
    if(state.info_mode||state.hold_frames>=16){
-    const slot=state.info_mode?state.info_slot:state.holding,form=resources.forms[slot];context.fillStyle='#fff';context.textAlign='center';context.textBaseline='top';context.font=nativeFont(30);context.fillText(form?.name||'',screenWidth/2,106,920);
+    const slot=state.info_mode?state.info_slot:state.holding,form=resources.forms[slot];context.fillStyle='#fff';context.textAlign='center';context.textBaseline='top';context.font=battleFont(30);context.fillText(form?.name||'',screenWidth/2,106,920);
     context.textBaseline='alphabetic';
     drawBattleInfo(context,resources,snapshot.formation.slots[slot],slot,screenWidth/2,sprite,tinted);
    }
@@ -426,7 +427,7 @@ export async function startBattleScreen(root,canvas,scene,snapshot,resources,onR
  root.addEventListener('click',command);
  function remote(event){
   const value=event.detail;if(value.id&&value.id!==session)return;
-  if(value.type==='observe'){inspectionDirty=true;scheduleUpdate();return;}
+  if(value.type==='observe'){localBattle?.observe(value.query);inspectionDirty=true;scheduleUpdate();return;}
   if(value.type==='action'){inspectionDirty=true;lastPhoneStats=-Infinity;}
   if(value.type==='action')controls.querySelector('[data-debug='+CSS.escape(value.action)+']')?.click();
   if(value.type==='setting'){
@@ -445,7 +446,9 @@ export async function startBattleScreen(root,canvas,scene,snapshot,resources,onR
 function fail(e){if(!stopped&&!error){error=true;resources.onFailure?.(e.message);failure={frame:state.frame,message:e.message};message.textContent='戦闘停止: '+e.message;message.title=message.textContent;message.setAttribute('role','alert');const shelf=detailsRoot.closest('details');if(shelf)shelf.open=true;if(audio)audio.pause();for(const button of controls.querySelectorAll('button'))button.disabled=!['report','return'].includes(button.dataset.debug);}}
  function sendInput(input){
   const serial=++keySerial;
-  return readBattleJson('/api/battle-session/input',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session,cheats,...input}),signal:requestController.signal}).then(next=>{
+  const payload={session,cheats,...input};
+  const request=localBattle?localBattle.input(payload):readBattleJson('/api/battle-session/input',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:requestController.signal});
+  return request.then(next=>{
    if(stopped)return;
    if(state.battle_mode&&!next.state.battle_mode)return;
    sounds.update(next.sounds,state.se_level,state.speed_mode+1,playbackPaused,!!runtime.result?.mode);
@@ -521,7 +524,7 @@ function fail(e){if(!stopped&&!error){error=true;resources.onFailure?.(e.message
   detailsRoot.removeEventListener('click',command);results.stop();window.removeEventListener('pagehide',stop);
   signal?.removeEventListener('abort',stop);recording?.detach();if(sessionCreated)fetch('/api/battle-session?'+new URLSearchParams({session}),{method:'DELETE',keepalive:true}).catch(()=>{});
   stageStats.stop();notices.remove();message.removeAttribute('title');message.setAttribute('role','status');messageHome.append(message);
-  cancelAnimationFrame(raf);clearTimeout(presentationTimer);clearTimeout(updateTimer);requestController.abort();observer.disconnect();
+  cancelAnimationFrame(raf);clearTimeout(presentationTimer);clearTimeout(updateTimer);requestController.abort();localBattle?.stop();observer.disconnect();
   aspect.removeEventListener('change',changeAspect);controls.removeEventListener('change',changeSettings);painter.dispose();monitor?.stop();controls.removeEventListener('click',command);
   gestures.dispose();sounds.stop();tints.clear();cameraPointers.clear();canvas.removeEventListener('wheel',wheel);if(audio){audio.pause();audio.removeAttribute('src');}resources.dispose();
   for(const type of ['pointerdown','pointerup','pointercancel','pointermove'])canvas.removeEventListener(type,input);
@@ -532,8 +535,23 @@ function fail(e){if(!stopped&&!error){error=true;resources.onFailure?.(e.message
  signal?.addEventListener('abort',stop,{once:true});
  try{signal?.throwIfAborted();if(largeAtStart)setLargeBattle(true);else resize();observer.observe(canvas.parentElement);
   const sceneInput={...stageSceneInput(snapshot.stage,{center:camera.center,zoom:camera.zoom,showEnemy:true,showPlayer:true,showEffects:true,session}),viewportWidth:screenWidth};
-  const started=await readBattleJson('/api/battle-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({snapshot,config:resources.config,state,scene:sceneInput}),signal:requestController.signal});sessionCreated=true;
+  const startOptions={method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({snapshot,config:resources.config,state,scene:sceneInput}),signal:requestController.signal};
+  let started;
+  if(phone){
+   const response=await fetch('/api/battle-session?local=1',startOptions);
+   if(!response.ok)throw Error((await response.json()).error||'スマホの戦闘を準備できません');
+   sessionCreated=true;
+   if(response.headers.get('Content-Type')==='application/x-kbcs-battle-setup'){
+    localBattle=createPhoneRuntime(session,requestController.signal);
+    started=await localBattle.start(await response.arrayBuffer());
+   }else started=await response.json();
+  }else{
+   started=await readBattleJson('/api/battle-session',startOptions);
+   sessionCreated=true;
+  }
   phoneTextures=started.textures;
+  const hudAtlas=resources.atlas.atlases.img001_ja.image;
+  if(!resources.presentationDifferences.some(({path})=>path===hudAtlas))resources.sceneImages.set(hudAtlas,resources.images.get(hudAtlas));
   const preparation=[prepareBattleImages(started.textures,resources.sceneImages,requestController.signal,phone?resources.report:undefined,resources.mediaVersion)];
   if(phone){
    const ids=resources.atlas.sounds.flatMap((sound,id)=>sound.bgm?[]:[id]);
