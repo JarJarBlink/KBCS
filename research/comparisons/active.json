@@ -89,7 +89,22 @@
         "sha256": "941278c8d9b42c2598836a75ff173ce3b2fb2215f8067351d5fc1d218ef67c73",
         "analysis_revision": "9afc4f9e264e1fda"
       },
-      "page": "arm64-v8a/d102850eb939af4f4bb0eaf5/1-2/README.md"
+      "page": "arm64-v8a/8636df4233c553c18a0c51ca/0-1/README.md"
+    },
+    {
+      "older": {
+        "version": "16.0.3",
+        "architecture": "arm64-v8a",
+        "sha256": "941278c8d9b42c2598836a75ff173ce3b2fb2215f8067351d5fc1d218ef67c73",
+        "analysis_revision": "9afc4f9e264e1fda"
+      },
+      "newer": {
+        "version": "16.0.4",
+        "architecture": "arm64-v8a",
+        "sha256": "5300ea4b2b3c369dd3aa3fc02620452ea1338a811c5d606cb0f159d938d3857e",
+        "analysis_revision": "4354c9d872fdec97"
+      },
+      "page": "arm64-v8a/8636df4233c553c18a0c51ca/1-2/README.md"
     }
   ]
 }

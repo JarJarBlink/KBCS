@@ -1,0 +1,19 @@
+﻿{
+  "format": 3,
+  "run": "8636df4233c553c18a0c51ca",
+  "database_sha256": "ad3a37cf1055d9f4fa7782fe39f088fb2bcb731d17c14ed1a68ba1040102c8cf",
+  "verified_links": 623355,
+  "asset_url": "https://github.com/sinsuirakv0/KBCS/releases/download/native-analysis-16.0.4-arm64-v8a-4354c9d872fdec97/native-tracking-9c6a87134536a51262323e2b.sqlite.gz",
+  "reference_url": null,
+  "navigation_format": 2,
+  "validation_state": "validated",
+  "navigation_sha256": "e3fdfdf49b14f2fd93b61dc7007d8ecf3cdcc2552dc3ce86689a3dacea43bdbd",
+  "publication_check": {
+    "function_pages": 79996,
+    "confirmed_links": 115971,
+    "reference_links": 12268197,
+    "comparison_links": 623355,
+    "seconds": 115.055,
+    "process_peak_rss_bytes": 2203561984
+  }
+}
